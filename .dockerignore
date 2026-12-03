@@ -1,0 +1,9 @@
+.git
+.gitignore
+.golangci.yml
+tests
+coverage.out
+data.html
+gopdf
+gopdf_cli
+gopdf_server
