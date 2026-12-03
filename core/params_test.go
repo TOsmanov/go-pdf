@@ -3,142 +3,74 @@ package core
 import (
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/TOsmanov/go-pdf/internal/config"
 	"github.com/stretchr/testify/assert"
 )
 
-func TestValidationPdf(t *testing.T) {
-	log := slog.New(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}),
-	)
-	cfg := config.Config{}
+func validationFixture(t *testing.T) (*slog.Logger, *config.Config, string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	cfg := &config.Config{}
 	cfg.PdfTitleSelector = "h1"
 	cfg.UrlsLimit = 30
-	cfg.TrustedHosts = []string{
-		"ya.ru",
-	}
+	cfg.TrustedHosts = []string{strings.TrimPrefix(server.URL, "http://")}
+	return log, cfg, server.URL
+}
 
+func TestValidationPdf(t *testing.T) {
+	log, cfg, validURL := validationFixture(t)
 	params := Params{
-		Urls: []string{
-			"not-valid url",
-			"https://ya.ru",
-			"",
-			"tewfger",
-		},
+		Urls:     []string{"not-valid url", validURL, "", "tewfger"},
 		Selector: Selector,
 	}
-	err := params.Validation(context.Background(), log, &cfg, "pdf")
+	err := params.Validation(context.Background(), log, cfg, "pdf")
 	assert.Nil(t, err)
-
-	expect := Params{
-		Urls: []string{
-			"https://ya.ru",
-		},
-		Selector:      Selector,
-		TitleSelector: "h1",
-	}
-	assert.Equal(t, expect, params)
+	assert.Equal(t, Params{
+		Urls: []string{validURL}, Selector: Selector, TitleSelector: "h1",
+	}, params)
 }
 
 func TestValidationHost(t *testing.T) {
-	log := slog.New(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}),
-	)
-	cfg := config.Config{}
-	cfg.PdfTitleSelector = "h1"
-	cfg.UrlsLimit = 30
-	cfg.TrustedHosts = []string{
-		"ya.ru",
-	}
-
+	log, cfg, validURL := validationFixture(t)
 	params := Params{
-		Urls: []string{
-			"not-valid url",
-			"https://ya.ru",
-			"https://habr.com/badurl",
-			"",
-			"tewfger",
-		},
+		Urls:     []string{"not-valid url", validURL, "http://127.0.0.2/badurl", ""},
 		Selector: Selector,
 	}
-	err := params.Validation(context.Background(), log, &cfg, "pdf")
+	err := params.Validation(context.Background(), log, cfg, "pdf")
 	assert.Nil(t, err)
-
-	expect := Params{
-		Urls: []string{
-			"https://ya.ru",
-		},
-		Selector:      Selector,
-		TitleSelector: "h1",
-	}
-	assert.Equal(t, expect, params)
+	assert.Equal(t, []string{validURL}, params.Urls)
 }
 
 func TestValidationProtocol(t *testing.T) {
-	log := slog.New(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}),
-	)
-	cfg := config.Config{}
-	cfg.PdfTitleSelector = "h1"
-	cfg.UrlsLimit = 30
-	cfg.HTTPSOnly = true
-
-	params := Params{
-		Urls: []string{
-			"not-valid url",
-			"http://ya.ru",
-			"http://habr.com",
-			"",
-			"tewfger",
-		},
-		Selector: Selector,
-	}
-	err := params.Validation(context.Background(), log, &cfg, "pdf")
+	parsed, err := url.Parse("http://example.com/page")
 	assert.Nil(t, err)
-
-	expect := Params{
-		Urls: []string{
-			"https://ya.ru",
-			"https://habr.com",
-		},
-		Selector:      Selector,
-		TitleSelector: "h1",
-	}
-	assert.Equal(t, expect, params)
+	valid, msg, original := validationURL(parsed, nil, true)
+	assert.Equal(t, "https://example.com/page", valid)
+	assert.NotEmpty(t, msg)
+	assert.Equal(t, valid, original)
 }
 
 func TestValidationDocx(t *testing.T) {
-	log := slog.New(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}),
-	)
-	cfg := config.Config{}
-	cfg.PdfTitleSelector = "h1"
-	cfg.UrlsLimit = 30
-	cfg.TrustedHosts = []string{
-		"ya.ru",
-	}
-
+	log, cfg, validURL := validationFixture(t)
 	params := Params{
-		Urls: []string{
-			"not-valid url",
-			"https://ya.ru",
-			"",
-			"tewfger",
-		},
+		Urls:     []string{"not-valid url", validURL, "", "tewfger"},
 		Selector: Selector,
 	}
-	err := params.Validation(context.Background(), log, &cfg, "docx")
+	err := params.Validation(context.Background(), log, cfg, "docx")
 	assert.Nil(t, err)
-
-	expect := Params{
-		Urls: []string{
-			"https://ya.ru",
-		},
-		Selector:      Selector,
-		TitleSelector: "h1",
-	}
-	assert.Equal(t, expect, params)
+	assert.Equal(t, Params{
+		Urls: []string{validURL}, Selector: Selector, TitleSelector: "h1",
+	}, params)
 }

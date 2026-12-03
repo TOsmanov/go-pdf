@@ -1,4 +1,4 @@
-#!/bin/bash -x
+#!/bin/sh
+set -eu
 
-# Start server
-docker compose up -d --build server
+exec docker compose up --build server
