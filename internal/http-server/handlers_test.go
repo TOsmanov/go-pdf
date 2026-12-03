@@ -92,7 +92,6 @@ func TestPDFHandler(t *testing.T) {
 	cfg.UrlsLimit = 30
 	cfg.Limit = 1
 	cfg.ChromeTimeout = 30 * time.Second
-	cfg.CreateBrowser()
 
 	err = cfg.InitTemplates()
 	assert.Nil(t, err)
@@ -196,7 +195,6 @@ func TestPDFHandlerRu(t *testing.T) {
 	cfg.UrlsLimit = 30
 	cfg.Limit = 1
 	cfg.ChromeTimeout = 30 * time.Second
-	cfg.CreateBrowser()
 
 	err = cfg.InitTemplates()
 	assert.Nil(t, err)

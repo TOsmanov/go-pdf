@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,12 @@ import (
 	"github.com/TOsmanov/go-pdf/internal/lib/utils"
 )
 
+const exampleHTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>go-pdf example</title></head>
+<body><h1>go-pdf</h1><p>This PDF was generated from the built-in example page.</p></body>
+</html>`
+
 func PDFHandler(log *slog.Logger,
 	cfg *config.Config,
 	sem *utils.Semaphore,
@@ -21,67 +28,59 @@ func PDFHandler(log *slog.Logger,
 		const op = "handlers.PDFHandler"
 		log.Debug(op)
 		var params core.Params
-		var msg string
 		var data [][]byte
 		var final []byte
 
 		b, err := io.ReadAll(r.Body)
 		if err != nil {
-			response.ReturnError(log, w, r, 400, "failed to read request", op, err)
+			response.ReturnError(log, w, r, http.StatusBadRequest, "failed to read request", op, err)
 			return
 		}
 		defer r.Body.Close()
 
-		err = json.Unmarshal(b, &params)
-		if err != nil {
-			response.ReturnError(
-				log, w, r, 400,
-				"failed to unmarshal request body", op, err)
+		if err = json.Unmarshal(b, &params); err != nil {
+			response.ReturnError(log, w, r, http.StatusBadRequest, "failed to unmarshal request body", op, err)
 			return
 		}
 
-		err = params.Validation(log, cfg, "pdf")
-		if err != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), cfg.ChromeTimeout)
+		defer cancel()
+		if err = params.Validation(ctx, log, cfg, "pdf"); err != nil {
 			response.ReturnError(
-				log, w, r, 400,
-				fmt.Sprintf(
-					"failed validation: %v", err,
-				), op, err)
+				log, w, r, http.StatusBadRequest, fmt.Sprintf("failed validation: %v", err), op, err)
 			return
 		}
 
-		// TODO: add using cache
-		log.Info("the request passed parameters",
-			slog.Any("parameters", params))
-
-		data, msg, err = MakeFinalPDF(log, cfg, &params, sem)
+		log.Info("the request passed parameters", slog.Any("parameters", params))
+		browser, err := config.NewBrowser(ctx)
 		if err != nil {
-			response.ReturnError(
-				log, w, r, 400,
-				msg, op, err)
-			cfg.Reload <- err
+			response.ReturnError(log, w, r, http.StatusInternalServerError, "failed to start browser", op, err)
+			return
+		}
+		defer func() {
+			if err := browser.Close(); err != nil {
+				log.Debug("browser close finished with an error", slog.Any("error", err))
+			}
+		}()
+
+		data, msg, err := MakeFinalPDF(ctx, log, cfg, browser.Context(), &params, sem)
+		if err != nil {
+			response.ReturnError(log, w, r, http.StatusInternalServerError, msg, op, err)
 			return
 		}
 
-		log.Debug("prepare data is done",
-			slog.Int("data count", len(data)))
-		err = core.MergeHTMLtoPDF(data, &final, &params, cfg, log, sem)
-		if err != nil {
-			log.Error("failed to merge HTML to PDF",
-				slog.Any("error: ", err))
-			response.ReturnError(
-				log, w, r, 500,
-				msg, op, err)
-			cfg.Reload <- err
+		log.Debug("prepare data is done", slog.Int("data count", len(data)))
+		if err = core.MergeHTMLtoPDF(ctx, browser.Context(), data, &final, &params, cfg, log, sem); err != nil {
+			response.ReturnError(log, w, r, http.StatusInternalServerError, "failed to merge HTML to PDF", op, err)
 			return
 		}
-		log.Debug("merge is done",
-			slog.String("file size", fmt.Sprintf("%.2fMb", float64(len(final))/(1<<20))))
-		w.Write(final)
-		sem.Acquire()
-		defer sem.Release()
 
-		cfg.CreateBrowser()
+		log.Debug("merge is done", slog.String("file size", fmt.Sprintf("%.2fMb", float64(len(final))/(1<<20))))
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="result.pdf"`)
+		if _, err := w.Write(final); err != nil {
+			log.Debug("client disconnected while receiving PDF", slog.Any("error", err))
+		}
 	}
 }
 
@@ -96,26 +95,19 @@ func DOCXHandler(log *slog.Logger,
 
 		b, err := io.ReadAll(r.Body)
 		if err != nil {
-			response.ReturnError(log, w, r, 400, "failed to read request", op, err)
+			response.ReturnError(log, w, r, http.StatusBadRequest, "failed to read request", op, err)
 			return
 		}
 		defer r.Body.Close()
 
-		err = json.Unmarshal(b, &params)
-		if err != nil {
-			response.ReturnError(
-				log, w, r, 400,
-				"failed to unmarshal request body", op, err)
+		if err = json.Unmarshal(b, &params); err != nil {
+			response.ReturnError(log, w, r, http.StatusBadRequest, "failed to unmarshal request body", op, err)
 			return
 		}
 
-		err = params.Validation(log, cfg, "docx")
-		if err != nil {
+		if err = params.Validation(r.Context(), log, cfg, "docx"); err != nil {
 			response.ReturnError(
-				log, w, r, 400,
-				fmt.Sprintf(
-					"failed validation: %v", err,
-				), op, err)
+				log, w, r, http.StatusBadRequest, fmt.Sprintf("failed validation: %v", err), op, err)
 			return
 		}
 
@@ -123,28 +115,35 @@ func DOCXHandler(log *slog.Logger,
 			params.Selector = cfg.DocxSelector
 		}
 
-		core.DOCXGrabber(params, &res, cfg.DocxSelector)
-		w.Write(res)
+		if err := core.DOCXGrabber(params, &res, cfg.DocxSelector); err != nil {
+			response.ReturnError(log, w, r, http.StatusInternalServerError, "failed to create DOCX", op, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		if _, err := w.Write(res); err != nil {
+			log.Debug("client disconnected while receiving DOCX", slog.Any("error", err))
+		}
 	}
 }
 
-func FaceHandler(log *slog.Logger,
-	cfg *config.Config,
-) http.HandlerFunc {
+func FaceHandler(log *slog.Logger, cfg *config.Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		const op = "handlers.FaceHandler"
 		log.Debug(op)
-		err := cfg.FaceTemplate.Execute(w, cfg.Face.Prefix)
-		if err != nil {
-			response.ReturnError(log, w, r, 500, "failed to execute template", op, err)
+		if err := cfg.FaceTemplate.Execute(w, cfg.Face.Prefix); err != nil {
+			response.ReturnError(log, w, r, http.StatusInternalServerError, "failed to execute template", op, err)
 			return
 		}
 		log.Debug("the page has been sent successfully")
 	}
 }
 
-func ReloadHandler(cfg *config.Config) http.HandlerFunc {
-	return func(_ http.ResponseWriter, _ *http.Request) {
-		cfg.Reload <- fmt.Errorf("user-initiated stopping")
-	}
+func HealthHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"status":"ok"}`)
+}
+
+func ExampleHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, exampleHTML)
 }

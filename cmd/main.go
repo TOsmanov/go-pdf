@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TOsmanov/go-pdf/core"
+	"github.com/TOsmanov/go-pdf/internal/config"
 	"github.com/chromedp/chromedp"
 )
 
@@ -53,19 +54,16 @@ func main() {
 	}
 
 	if format == "pdf" {
-		taskCtx, cancel := chromedp.NewContext(
-			context.Background(),
-			chromedp.WithLogf(log.Printf),
-		)
-		defer cancel()
+		browser, err := config.NewBrowser(context.Background())
+		if err != nil {
+			log.Panic(err)
+		}
+		defer browser.Close()
 		if err := chromedp.Run(
-			taskCtx,
+			browser.Context(),
 			core.PDFGrabber(0, url, &params, "", &buffer, nil)); err != nil {
 			log.Panic(err)
 		}
-		defer func() {
-			chromedp.Cancel(taskCtx)
-		}()
 	} else if format == "docx" {
 		params.Urls = []string{url}
 		err := core.DOCXGrabber(params, &buffer, "")

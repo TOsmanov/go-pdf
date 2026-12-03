@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -41,7 +42,7 @@ type Header struct {
 	Indent int    `json:"indent"` // margin of header, for example: -1
 }
 
-func (params *Params) Validation(log *slog.Logger, cfg *config.Config, mode string) error {
+func (params *Params) Validation(ctx context.Context, log *slog.Logger, cfg *config.Config, mode string) error {
 	// TODO: return error if the file is too large
 	var validURLs []string
 	statusThreshold := 400
@@ -88,19 +89,23 @@ func (params *Params) Validation(log *slog.Logger, cfg *config.Config, mode stri
 	}
 
 	for _, url := range params.Urls {
-		client := &http.Client{}
-		testResp, err := client.Head(url) //nolint
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 		if err != nil {
 			return fmt.Errorf("url verification error: %w", err)
 		}
-		defer testResp.Body.Close()
+		testResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("url verification error: %w", err)
+		}
 
 		log.Debug("check url status code",
 			slog.String("URL", url),
 			slog.Int("status code", testResp.StatusCode))
 		if testResp.StatusCode > statusThreshold {
+			testResp.Body.Close()
 			return fmt.Errorf("url verification error: status code %d", testResp.StatusCode)
 		}
+		testResp.Body.Close()
 	}
 	if len(params.Logo) == 0 {
 		params.Logo = cfg.LogoPath

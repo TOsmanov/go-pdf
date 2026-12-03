@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
@@ -22,11 +21,19 @@ type Num struct {
 	Index string
 }
 
-func MergeHTMLtoPDF(htmlBytes [][]byte, final *[]byte,
-	params *Params, cfg *config.Config,
-	log *slog.Logger, sem *utils.Semaphore,
+func MergeHTMLtoPDF(
+	ctx context.Context,
+	browserCtx context.Context,
+	htmlBytes [][]byte,
+	final *[]byte,
+	params *Params,
+	cfg *config.Config,
+	log *slog.Logger,
+	sem *utils.Semaphore,
 ) error {
-	sem.Acquire()
+	if err := sem.Acquire(ctx); err != nil {
+		return err
+	}
 	defer sem.Release()
 
 	var res []byte
@@ -43,23 +50,6 @@ func MergeHTMLtoPDF(htmlBytes [][]byte, final *[]byte,
 		html = bytes.ReplaceAll(html, hrefAnchor, []byte("href=\"#"))
 	}
 
-	if cfg.Debug {
-		// dump html-data
-		err := os.WriteFile("./data.html", html, 0o666) //nolint
-		if err != nil {
-			return err
-		}
-		log.Debug("dump data.html")
-	}
-
-	timeout := make(chan bool, 1)
-	done := make(chan bool, 1)
-
-	go func() {
-		time.Sleep(cfg.ChromeTimeout)
-		timeout <- true
-	}()
-
 	if len(params.ToC) > 0 {
 		if !params.EnableToCPage {
 			PrepareToC(params)
@@ -71,21 +61,14 @@ func MergeHTMLtoPDF(htmlBytes [][]byte, final *[]byte,
 		}
 	}
 
-	if err := chromedp.Run(*cfg.Browser.Ctx, PDFPrinter(params.Urls[0],
+	tabCtx, tabCancel := chromedp.NewContext(browserCtx, chromedp.WithNewBrowserContext())
+	defer tabCancel()
+	if err := chromedp.Run(tabCtx, PDFPrinter(params.Urls[0],
 		html,
 		params,
 		cfg.MergeScript,
 		&res, toc)); err != nil {
 		return err
-	}
-
-	done <- true
-
-	select {
-	case <-done:
-		close(done)
-	case <-timeout:
-		return fmt.Errorf("the timeout has expired while performing the merge")
 	}
 
 	*final = res
@@ -164,8 +147,8 @@ func PDFPrinter(url string, allPages []byte, params *Params,
 		chromedp.Evaluate(addNumeration, nil),
 		chromedp.WaitVisible(params.Selector, chromedp.ByQuery),
 		chromedp.Evaluate(customScript, nil),
+		chromedp.Sleep(time.Second),
 		chromedp.ActionFunc(func(ctx context.Context) error {
-			time.Sleep(1 * time.Second)
 			width := 8.26771653543307         // 21 cm in inches
 			height := 11.69291338582677       // 29,70 in inches
 			buf, _, err := page.PrintToPDF(). // https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-printToPDF

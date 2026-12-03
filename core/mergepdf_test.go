@@ -52,13 +52,15 @@ func TestMergePDF(t *testing.T) {
 	cfg.ChromeTimeout = 30 * time.Second
 	cfg.Limit = 1
 
-	cfg.CreateBrowser()
+	browser, err := config.NewBrowser(context.Background())
+	assert.Nil(t, err)
+	defer browser.Close()
 
 	sem := utils.Semaphore{
 		C: make(chan struct{}, cfg.Limit),
 	}
 
-	err := MergeHTMLtoPDF(allPages, &final, &params, &cfg, log, &sem)
+	err = MergeHTMLtoPDF(context.Background(), browser.Context(), allPages, &final, &params, &cfg, log, &sem)
 	assert.Nil(t, err)
 	assert.LessOrEqual(t, 10, len(final)/1000)
 	err = utils.SaveFile("../tests/merge-pdf-test1.pdf", final)

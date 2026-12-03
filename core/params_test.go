@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"testing"
@@ -29,7 +30,7 @@ func TestValidationPdf(t *testing.T) {
 		},
 		Selector: Selector,
 	}
-	err := params.Validation(log, &cfg, "pdf")
+	err := params.Validation(context.Background(), log, &cfg, "pdf")
 	assert.Nil(t, err)
 
 	expect := Params{
@@ -63,7 +64,7 @@ func TestValidationHost(t *testing.T) {
 		},
 		Selector: Selector,
 	}
-	err := params.Validation(log, &cfg, "pdf")
+	err := params.Validation(context.Background(), log, &cfg, "pdf")
 	assert.Nil(t, err)
 
 	expect := Params{
@@ -95,7 +96,7 @@ func TestValidationProtocol(t *testing.T) {
 		},
 		Selector: Selector,
 	}
-	err := params.Validation(log, &cfg, "pdf")
+	err := params.Validation(context.Background(), log, &cfg, "pdf")
 	assert.Nil(t, err)
 
 	expect := Params{
@@ -129,7 +130,7 @@ func TestValidationDocx(t *testing.T) {
 		},
 		Selector: Selector,
 	}
-	err := params.Validation(log, &cfg, "docx")
+	err := params.Validation(context.Background(), log, &cfg, "docx")
 	assert.Nil(t, err)
 
 	expect := Params{

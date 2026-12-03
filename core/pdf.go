@@ -120,7 +120,7 @@ func PDFGrabber(i int, url string, params *Params,
 		res - the variable in which the PDF will be written
 		pageToC - the structure required for generating service pages
 	*/
-	var landscape *bool
+	var landscape bool
 	var parsePage string
 
 	getPageOrient := `function PageOrient() {
@@ -175,7 +175,7 @@ func PDFGrabber(i int, url string, params *Params,
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			width := 8.26771653543307   // 21 cm in inches
 			height := 11.69291338582677 // 29,70 in inches
-			if params.Landscape == "auto" && *landscape {
+			if params.Landscape == "auto" && landscape {
 				params.FinalLandscape = true
 			}
 			if params.Landscape == "1" {
