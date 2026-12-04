@@ -1,25 +1,23 @@
-FROM golang:1.21 AS builder
-COPY ./ /usr/local/go/src/go_pdf/
-WORKDIR /usr/local/go/src/go_pdf
-RUN go clean --modcache && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-    -mod=readonly -o gopdf /usr/local/go/src/go_pdf/server/main.go
+FROM golang:1.21-bookworm AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/gopdf ./server
 
-FROM ubuntu:24.04
+FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates chromium curl tini \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-# Installing required packages
-RUN apt-get -y update; \
-    apt-get install -y wget
-
-# Chromium install
-RUN apt-get install -y software-properties-common \
-    && add-apt-repository -y ppa:xtradeb/apps
-RUN apt update \
-    && apt-cache policy chromium \
-    && apt install -y chromium \
-    && apt-cache policy chromium
-
-# Copy binary file from builder
-COPY --from=builder /usr/local/go/src/go_pdf/gopdf /app/
+COPY --from=builder /out/gopdf /app/gopdf
+COPY config/ /app/config/
+COPY face/ /app/face/
+COPY templates/ /app/templates/
+ENV CONFIG_PATH=/app/config/docker.yaml
+EXPOSE 10001
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
+    CMD curl --fail --silent http://127.0.0.1:10001/healthz || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/app/gopdf"]

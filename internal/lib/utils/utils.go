@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -62,8 +63,13 @@ type Semaphore struct {
 	C chan struct{}
 }
 
-func (s *Semaphore) Acquire() {
-	s.C <- struct{}{}
+func (s *Semaphore) Acquire(ctx context.Context) error {
+	select {
+	case s.C <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Semaphore) Release() {
