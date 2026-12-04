@@ -62,7 +62,11 @@ func MergeHTMLtoPDF(
 	}
 
 	tabCtx, tabCancel := chromedp.NewContext(browserCtx, chromedp.WithNewBrowserContext())
-	defer tabCancel()
+	stopRequestCancel := context.AfterFunc(ctx, tabCancel)
+	defer func() {
+		stopRequestCancel()
+		tabCancel()
+	}()
 	if err := chromedp.Run(tabCtx, PDFPrinter(params.Urls[0],
 		html,
 		params,

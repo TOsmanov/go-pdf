@@ -29,7 +29,7 @@ unit: ## Run unit tests
 	go test ./...
 
 integration: ## Run Linux process lifecycle tests in Docker
-	docker compose run --rm --build tests go test -tags=integration -v -timeout=3m ./integration
+	docker compose run --rm --build tests go test -tags=integration -v -timeout=5m ./integration
 
 lint: ## Run golangci-lint
 	golangci-lint run

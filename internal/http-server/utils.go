@@ -57,7 +57,11 @@ func MakeFinalPDF(
 
 			pageParams := *params
 			tabCtx, tabCancel := chromedp.NewContext(browserCtx, chromedp.WithNewBrowserContext())
-			defer tabCancel()
+			stopRequestCancel := context.AfterFunc(ctx, tabCancel)
+			defer func() {
+				stopRequestCancel()
+				tabCancel()
+			}()
 
 			log.Debug("start chrome for grab", slog.Int("index", i), slog.Any("URL", pageURL))
 			var res string

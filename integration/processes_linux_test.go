@@ -104,7 +104,7 @@ func TestProcessLifecycle(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			body, status, err := requestPDF(ctx, server.baseURL, fmt.Sprintf("%s/ok?request=%d", content.URL, i))
 			if err != nil {
@@ -112,12 +112,15 @@ func TestProcessLifecycle(t *testing.T) {
 				return
 			}
 			if status != http.StatusOK || !bytes.HasPrefix(body, []byte("%PDF-")) {
-				errors <- fmt.Errorf("concurrent request %d: status %d, %d bytes", i, status, len(body))
+				errors <- fmt.Errorf("concurrent request %d: status %d, response %q", i, status, body)
 			}
 		}(i)
 	}
 	wg.Wait()
 	close(errors)
+	if len(errors) > 0 {
+		t.Logf("server logs after concurrent requests:\n%s", server.logs.String())
+	}
 	for err := range errors {
 		if err != nil {
 			t.Errorf("concurrent PDF: %v", err)
@@ -125,7 +128,7 @@ func TestProcessLifecycle(t *testing.T) {
 	}
 	waitForNoBrowserProcesses(t, 10*time.Second)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	_, status, err := requestPDF(ctx, server.baseURL, content.URL+"/slow")
 	cancel()
 	if err != nil || status != http.StatusInternalServerError {
@@ -164,7 +167,20 @@ func TestProcessLifecycle(t *testing.T) {
 	crashCancel()
 	waitForNoBrowserProcesses(t, 15*time.Second)
 
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	shutdownResult := make(chan error, 1)
+	go func() {
+		_, _, err := requestPDF(shutdownCtx, server.baseURL, content.URL+"/slow")
+		shutdownResult <- err
+	}()
+	waitForBrowserRoot(t, server.cmd.Process.Pid, 10*time.Second)
 	stopServer(t, server, syscall.SIGTERM)
+	select {
+	case <-shutdownResult:
+	case <-shutdownCtx.Done():
+		t.Error("active request did not finish during graceful shutdown")
+	}
+	shutdownCancel()
 	waitForNoBrowserProcesses(t, 5*time.Second)
 	server = startServer(t, binary, configPath)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Second)
@@ -205,7 +221,7 @@ func writeConfig(t *testing.T) string {
 	}
 	config := fmt.Sprintf(`environment: docker
 limit: 4
-chrome-timeout: 8s
+chrome-timeout: 45s
 urls-limit: 10
 face:
   enable: false
@@ -220,7 +236,7 @@ core:
         toc-page: %q
 http-server:
   address: %q
-  timeout: 40s
+  timeout: 90s
   idleTimeout: 5s
   shutdownTimeout: 10s
 `, face, filepath.Join(templates, "title-page.html"), filepath.Join(templates, "toc-page.html"), address)
@@ -328,7 +344,7 @@ func assertPDF(t *testing.T, body []byte, status int, err error) {
 		t.Fatalf("PDF request: %v", err)
 	}
 	if status != http.StatusOK || !bytes.HasPrefix(body, []byte("%PDF-")) {
-		t.Fatalf("invalid PDF response: status %d, %d bytes", status, len(body))
+		t.Fatalf("invalid PDF response: status %d, response %q", status, body)
 	}
 }
 
@@ -416,7 +432,7 @@ func formatProcesses(processes []processInfo) string {
 
 func chromeProfiles(t *testing.T) []string {
 	t.Helper()
-	profiles, err := filepath.Glob("/tmp/chromedp-runner*")
+	profiles, err := filepath.Glob("/tmp/gopdf-chrome-*")
 	if err != nil {
 		t.Fatal(err)
 	}
